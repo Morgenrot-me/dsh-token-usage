@@ -99,8 +99,9 @@ import {
   normalizeProviderCostMultipliers, providerCostMultiplierMap, providerCostMultipliersEqual,
   validateProviderCostMultipliers,
   resolveRequestPoolLimit,
-  type AlertsConfig, type BudgetConfig, type ContextHealthConfig, type ContextHealthRollupSummary, type CostState, type DirectoryGuardView, type DisplayCurrency, type FullSyncView, type PeakRuleOverride, type QuotaOverviewPayload, type UpdateChannelPreference,
+  type AlertsConfig, type BudgetConfig, type ContextHealthConfig, type ContextHealthRollupSummary, type CostState, type DirectoryGuardView, type DisplayCurrency, type FullSyncView, type PeakRuleOverride, type QuotaOverviewPayload, type SidebarSummaryPayload, type UpdateChannelPreference,
 } from './wire.ts'
+import { readSidebarSummary } from './sidebar-summary.ts'
 
 /**
  * Read through the volatile wrapper the loader places over `.volatile()`
@@ -660,6 +661,10 @@ class TokenUsageCoreHostService extends Service implements TokenUsageCoreService
 
   getQuotaOverview(options?: { forceRefresh?: boolean }): Promise<QuotaOverviewPayload> {
     return this.impl.getQuotaOverview(options)
+  }
+
+  getSidebarSummary(): Promise<SidebarSummaryPayload | undefined> {
+    return this.impl.getSidebarSummary()
   }
 
   onInvalidated(listener: () => void): () => void {
@@ -1364,6 +1369,25 @@ export function apply(ctx: Context, config: Config = {}) {
     getQuotaOverview: options => quotaProvider !== undefined
       ? quotaProvider.getOverview(options)
       : Promise.resolve({ status: 'disabled', intervalSec: 60 }),
+    getSidebarSummary: async () => {
+      const dataDir = currentDir()
+      if (dataDir === '') return undefined
+      try {
+        await ensurePricingReady(dataDir).catch(() => {})
+        return await readSidebarSummary(dataDir, {
+          currency: () => currencyOfRegion(effectiveInput().pricingRegion),
+          providerNames: () => current?.names.read() ?? Promise.resolve({}),
+          logger,
+          budgetConfig: () => readVolatile(currentConfig().budget),
+          excludedCostProviders: effectiveExcludedCostProviders,
+          providerCostMultipliers: effectiveProviderCostMultipliers,
+          peakRules: effectivePeakRules,
+        })
+      } catch (error) {
+        logger.warn('[token-usage] sidebar summary read failed:', error)
+        return undefined
+      }
+    },
     onInvalidated: (listener: () => void) => {
       invalidationListeners.add(listener)
       return () => { invalidationListeners.delete(listener) }

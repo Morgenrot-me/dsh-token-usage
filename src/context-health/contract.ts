@@ -26,6 +26,7 @@ import type {
   GlobalAdvisoryOverview,
   GlobalImageCompressionOverview,
   QuotaOverviewPayload,
+  SidebarSummaryPayload,
   SessionContextHealthSnapshot,
 } from '../wire.ts'
 import type { ContextAdvisoryRecord } from './advisory-log.ts'
@@ -223,6 +224,13 @@ export interface TokenUsageCoreService {
    * Returns a disabled payload when no quota component is mounted.
    */
   getQuotaOverview(options?: { forceRefresh?: boolean }): Promise<QuotaOverviewPayload>
+  /**
+   * Read the today-only usage summary the web sidebar card shows (today's
+   * request count, cost, token split, cache hit rate, top providers, budget
+   * progress and the active peak schedule). Returns undefined before the data
+   * directory is ready.
+   */
+  getSidebarSummary(): Promise<SidebarSummaryPayload | undefined>
   /**
    * Subscribe to main-plugin cache invalidations (directory relocation, preset
    * switches, HMR reloads, or legacy config updates). Returns a disposer.

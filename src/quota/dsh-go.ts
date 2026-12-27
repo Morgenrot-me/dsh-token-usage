@@ -1,18 +1,18 @@
 /**
- * dsh-go native surface for provider quota/balance lookups.
+ * dsh-go native surface for provider quota/balance lookups and today's usage.
  *
- * The web half polls `/token-usage/quota` and `/token-usage/quotas` from the
- * browser. dsh-go's native UI does not run web client code: it renders the
- * `dshGo` manifest from `package.json` and calls `ctx.dshGo` handlers in the
- * host. This module is a thin view over the SAME `QuotaService` instance the
- * web routes use, so native and web show identical windows, numbers and
- * reset times without duplicating credential resolution or adapter logic.
+ * The web half polls `/token-usage/quota`, `/token-usage/quotas` and
+ * `/token-usage/stats?fields=sidebar-summary` from the browser. dsh-go's
+ * native UI does not run web client code: it renders the `dshGo` manifest from
+ * `package.json` and calls `ctx.dshGo` handlers in the host. This module is a
+ * thin view over the SAME in-process services the web routes use, so native
+ * and web show identical windows, numbers and reset times without duplicating
+ * credential resolution, adapter logic or cost math.
  *
  * @module token-usage/quota/dsh-go
  */
 
-import type { Context } from '@deepseek-ai/cordis'
-import type { QuotaOverviewItem, QuotaOverviewPayload, QuotaWindow } from '../wire.ts'
+import { peakScheduleStatus, type QuotaOverviewItem, type QuotaOverviewPayload, type QuotaWindow, type SidebarSummaryPayload, type UsageTotals } from '../wire.ts'
 
 /** Shape of the dsh-go bridge service injected by the host. */
 export interface DshGoBridge {
@@ -32,7 +32,7 @@ declare module '@deepseek-ai/cordis' {
 
 type View = Record<string, unknown>
 
-/** Panel ceiling from the dsh-go native protocol (32 KiB / 120 nodes / 8 levels). */
+/** Panel ceilings from the dsh-go native protocol (32 KiB / 120 nodes / 8 levels). */
 const MAX_PROVIDERS = 8
 const MAX_WINDOWS_PER_PROVIDER = 6
 
@@ -192,7 +192,7 @@ export function buildNativeQuotaView(payload: QuotaOverviewPayload, now = Date.n
   })
 
   const fetchedAt = payload.status === 'ok' ? payload.fetchedAt : undefined
-  if (fetchedAt !== undefined) {
+  if (fetchedAt !== undefined && fetchedAt > 0) {
     const at = new Date(fetchedAt)
     const hh = String(at.getHours()).padStart(2, '0')
     const mm = String(at.getMinutes()).padStart(2, '0')
@@ -228,22 +228,19 @@ export function buildNativeStripText(payload: QuotaOverviewPayload, locale = 'zh
   }
   // Prefer the shortest-window (5-hour) remaining percent, the number users
   // watch to decide whether a plan is about to throttle.
+  const rank = (t: QuotaWindow['tier']) => t === 'five_hour' ? 0 : t === 'weekly' ? 1 : t === 'monthly' ? 2 : 3
   type Candidate = { label: string; remaining: number; tier: QuotaWindow['tier'] }
   const candidates: Candidate[] = []
   for (const item of ok) {
     for (const window of item.windows) {
       const remaining = window.remainingPercent ?? (window.usedPercent === undefined ? undefined : 100 - window.usedPercent)
       if (remaining === undefined || !Number.isFinite(remaining)) continue
-      const rank = window.tier === 'five_hour' ? 0 : window.tier === 'weekly' ? 1 : window.tier === 'monthly' ? 2 : 3
       candidates.push({ label: itemName(item), remaining: Math.max(0, Math.min(100, remaining)), tier: window.tier })
-      if (rank === 0) break
+      if (rank(window.tier) === 0) break
     }
   }
   if (candidates.length === 0) return en ? 'Quota ready' : '额度 · 已连接'
-  const pick = candidates.sort((a, b) => {
-    const rank = (t: QuotaWindow['tier']) => t === 'five_hour' ? 0 : t === 'weekly' ? 1 : t === 'monthly' ? 2 : 3
-    return rank(a.tier) - rank(b.tier)
-  })[0]!
+  const pick = candidates.sort((a, b) => rank(a.tier) - rank(b.tier))[0]!
   const pct = Math.round(pick.remaining)
   const suffix = ` ${pct}%`
   const label = pick.label.length + suffix.length <= 24
@@ -254,57 +251,155 @@ export function buildNativeStripText(payload: QuotaOverviewPayload, locale = 'zh
   return `${en ? 'Quota' : '额度'} ${pct}%`
 }
 
+// ---------------------------------------------------------------------------
+// Today's usage (sidebar summary) → native view
+// ---------------------------------------------------------------------------
+
+/** Compact token count: 1.2K / 3.4M, matching the web card's abbreviation. */
+export function formatTokens(count: number): string {
+  if (!Number.isFinite(count)) return '—'
+  const abs = Math.abs(count)
+  if (abs >= 1e9) return `${(count / 1e9).toFixed(1)}B`
+  if (abs >= 1e6) return `${(count / 1e6).toFixed(1)}M`
+  if (abs >= 1e3) return `${(count / 1e3).toFixed(1)}K`
+  return String(Math.round(count))
+}
+
+function totalTokens(totals: UsageTotals): number {
+  return totals.inputTokens + totals.outputTokens + totals.cacheReadTokens + totals.cacheWriteTokens
+}
+
+function cacheHitRate(totals: UsageTotals): number | undefined {
+  const read = totals.cacheReadTokens
+  const input = totals.inputTokens + read
+  return input > 0 ? (read / input) * 100 : undefined
+}
+
+function formatCost(amount: number, currency: 'CNY' | 'USD'): string {
+  if (!Number.isFinite(amount)) return '—'
+  const symbol = currency === 'USD' ? '$' : '¥'
+  return `${symbol}${amount.toFixed(2)}`
+}
+
 /**
- * Mount the native strip and panel when the dsh-go bridge is present.
- * Called inside `ctx.inject(['dshGo'], ...)`, never from the top-level inject,
- * so hosts without the native bridge are unaffected.
+ * Build the "today" usage view: request count, cost, tokens (in / out / cache
+ * read / cache write), cache hit rate, top providers, budget progress and the
+ * active peak-pricing schedule — the same numbers as the web sidebar card.
  */
-export function mountDshGoQuota(ctx: Context, readOverview: (forceRefresh?: boolean) => Promise<QuotaOverviewPayload>): void {
-  const bridge = ctx.dshGo
-  const fetchOverview = async (forceRefresh = false): Promise<QuotaOverviewPayload> => {
-    try {
-      return await readOverview(forceRefresh)
-    } catch {
-      return { status: 'ok', fetchedAt: Date.now(), intervalSec: 60, items: [] }
+export function buildNativeUsageView(summary: SidebarSummaryPayload | undefined): {
+  view: View
+  data: Record<string, unknown>
+} {
+  const data: Record<string, unknown> = {}
+  const children: View[] = []
+  const now = summary?.asOf ?? Date.now()
+  if (summary === undefined) {
+    children.push({ type: 'emptyState', title: '暂无用量数据', subtitle: '发起一次对话后即可统计' })
+  } else {
+    const { total, currency } = summary
+    const hit = cacheHitRate(total)
+    const tokens = totalTokens(total)
+    data.requests = String(total.requests)
+    data.cost = formatCost(summary.totalCost, currency)
+    data.costTone = summary.costState === 'ready' ? undefined : 'muted'
+    data.tokens = formatTokens(tokens)
+    data.input = formatTokens(total.inputTokens)
+    data.output = formatTokens(total.outputTokens)
+    data.cacheRead = formatTokens(total.cacheReadTokens)
+    data.cacheWrite = formatTokens(total.cacheWriteTokens)
+    data.hit = hit === undefined ? '—' : `${hit.toFixed(1)}%`
+    data.hitTone = hit === undefined ? 'muted' : hit >= 80 ? 'good' : hit >= 50 ? 'warn' : 'bad'
+    data.day = summary.day
+    children.push({
+      type: 'row',
+      children: [
+        { type: 'metric', label: '今日请求', value: { $: 'data.requests' } },
+        { type: 'metric', label: '今日费用', value: { $: 'data.cost' }, tone: { $: 'data.costTone' } },
+      ],
+    })
+    children.push({
+      type: 'row',
+      children: [
+        { type: 'metric', label: '总 Token', value: { $: 'data.tokens' } },
+        { type: 'metric', label: '缓存命中', value: { $: 'data.hit' }, tone: { $: 'data.hitTone' } },
+      ],
+    })
+    children.push({
+      type: 'keyValue',
+      items: [
+        ['输入', { $: 'data.input' }],
+        ['输出', { $: 'data.output' }],
+        ['缓存读', { $: 'data.cacheRead' }],
+        ['缓存写', { $: 'data.cacheWrite' }],
+      ],
+    })
+    if (summary.topProviders.length > 0) {
+      const providers = summary.topProviders.slice(0, 4)
+      providers.forEach((provider, index) => {
+        data[`prov.${index}.name`] = provider.displayName ?? provider.provider
+        data[`prov.${index}.detail`] = `${formatTokens(provider.tokens)} · ${formatCost(provider.cost, currency)}`
+        data[`prov.${index}.tone`] = provider.excluded === true ? 'muted' : undefined
+      })
+      children.push({
+        type: 'list',
+        items: providers.map((_provider, index) => ({
+          title: { $: `data.prov.${index}.name` },
+          subtitle: { $: `data.prov.${index}.detail` },
+          ...(index === 0 ? { icon: 'chart' as const } : {}),
+        })),
+      })
+    }
+    const budget = summary.budget
+    if (budget !== undefined && budget.periods.length > 0) {
+      const periods = budget.periods.slice(0, 2)
+      periods.forEach((period, index) => {
+        const spent = period.spent ?? 0
+        const percent = period.ratio !== null ? Math.min(100, period.ratio * 100) : 0
+        data[`budget.${index}.percent`] = Math.round(percent)
+        data[`budget.${index}.label`] = period.period === 'daily' ? '今日预算' : '本月预算'
+        data[`budget.${index}.caption`] = period.spent === null
+          ? '定价不可用'
+ : `${formatCost(spent, currency)} / ${formatCost(period.limit, currency)}`
+        data[`budget.${index}.tone`] = period.level === 'exceeded' ? 'bad' : period.level === 'warn' ? 'warn' : 'good'
+      })
+      children.push({ type: 'text', text: '预算', style: { weight: 'bold' } })
+      children.push(...periods.map((_, index) => ({
+        type: 'progress',
+        value: { $: `data.budget.${index}.percent` },
+        max: 100,
+        label: { $: `data.budget.${index}.label` },
+        caption: { $: `data.budget.${index}.caption` },
+        tone: { $: `data.budget.${index}.tone` },
+      })))
+    }
+    if (summary.peakSchedule !== undefined) {
+      const status = peakScheduleStatus(summary.peakSchedule, now)
+      const next = status.nextTransition
+      data.peak = status.isPeak ? '峰时计价中' : '当前闲时'
+      data.peakTone = status.isPeak ? 'warn' : 'good'
+      data.peakCaption = next !== undefined
+        ? `${next.toPeak ? '峰时' : '闲时'} ${formatClock(next.atMs)} 开始`
+        : undefined
+      children.push({ type: 'callout', text: { $: 'data.peak' }, tone: { $: 'data.peakTone' } })
+      if (next !== undefined) {
+        children.push({ type: 'text', text: { $: 'data.peakCaption' }, tone: 'muted' })
+      }
     }
   }
+  const view: View = {
+    v: 2,
+    type: 'stack',
+    title: '今日用量',
+    accent: 'app',
+    children: [
+      { type: 'actions', items: [{ label: '刷新', action: 'refresh' }] },
+      ...children,
+    ],
+  }
+  return { view, data }
+}
 
-  bridge.strip('quota-strip', (_scope, emit, caps) => {
-    let stopped = false
-    const locale = typeof (caps as { locale?: unknown })?.locale === 'string'
-      ? (caps as { locale: string }).locale
-      : 'zh'
-    const tick = async () => {
-      const payload = await fetchOverview()
-      if (stopped) return
-      emit({ text: buildNativeStripText(payload, locale) })
-    }
-    void tick()
-    const timer = setInterval(() => void tick(), 60_000)
-    return () => { stopped = true; clearInterval(timer) }
-  })
-
-  bridge.panel('quota-panel', {
-    view: () => buildNativeQuotaView({
-      status: 'ok',
-      fetchedAt: 0,
-      intervalSec: 60,
-      items: [],
-    }).view,
-    data: (_scope, emit) => {
-      let stopped = false
-      const tick = async (forceRefresh = false) => {
-        const payload = await fetchOverview(forceRefresh)
-        if (stopped) return
-        const { data } = buildNativeQuotaView(payload)
-        emit(data)
-      }
-      void tick()
-      const timer = setInterval(() => void tick(), 60_000)
-      return () => { stopped = true; clearInterval(timer) }
-    },
-    actions: {
-      refresh: () => ({ refresh: true }),
-    },
-  })
+function formatClock(epochMs: number): string {
+  const at = new Date(epochMs)
+  return `${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`
 }

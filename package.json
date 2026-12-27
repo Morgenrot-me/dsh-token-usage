@@ -117,6 +117,19 @@
             "session.tab",
             "features"
           ]
+        },
+        {
+          "id": "usage-panel",
+          "title": {
+            "zh": "今日用量",
+            "en": "Today usage"
+          },
+          "icon": "chart",
+          "placement": [
+            "session.tab",
+            "features",
+            "plugin"
+          ]
         }
       ]
     }

@@ -265,9 +265,13 @@ From December 1 through January 10 each year, a **Year in Review** button appear
 
 ### dsh-go native UI
 
-On dsh-go, a compact quota strip appears above the composer showing the remaining percentage of the shortest window; tap it to open the **Provider quota** panel, which lists each provider's windows, remaining percentage, usage and reset countdown, with a manual refresh button.
+On dsh-go, three native entry points are added:
 
-The native UI is served by a separate entry `@laoyuehanni/dsh-token-usage/dsh-go`. It only reads the plugin's existing `/token-usage/quotas` endpoint every 60 seconds, never reads credentials, and leaves the Web UI unchanged. Disabling `token-usage-quota` makes the strip show "No quota data".
+- **Quota strip** (above the composer): the remaining percentage of the shortest window; tap to open the **Provider quota** panel.
+- **Provider quota** panel: every provider's windows (5-hour / weekly / monthly / balance) with remaining percentage, usage and reset countdown, plus a manual refresh button.
+- **Today usage** panel: today's request count, cost, total tokens (input / output / cache read / cache write), cache hit rate, top providers, budget progress and the active peak-pricing state — the same numbers as the web sidebar summary.
+
+The native UI is served by a separate entry `@laoyuehanni/dsh-token-usage/dsh-go`. It reads the same data in-process through the main plugin's `tokenUsageCore` service (no HTTP, no host browser auth), refreshing every 60 seconds; it never reads credentials and leaves the Web UI unchanged. Disabling `token-usage-quota` makes the quota panel show "No quota data".
 
 ---
 
