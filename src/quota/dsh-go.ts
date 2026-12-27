@@ -298,9 +298,14 @@ export function buildNativeUsageView(summary: SidebarSummaryPayload | undefined)
   const data: Record<string, unknown> = {}
   const children: View[] = []
   const now = summary?.asOf ?? Date.now()
-  if (summary === undefined) {
-    children.push({ type: 'emptyState', title: '暂无用量数据', subtitle: '发起一次对话后即可统计' })
-  } else {
+  data.ready = summary !== undefined
+  children.push({
+    type: 'emptyState',
+    title: '暂无用量数据',
+    subtitle: '发起一次对话后即可统计',
+    style: { display: { $: 'data.ready' } },
+  })
+  if (summary !== undefined) {
     const { total, currency } = summary
     const hit = cacheHitRate(total)
     const tokens = totalTokens(total)

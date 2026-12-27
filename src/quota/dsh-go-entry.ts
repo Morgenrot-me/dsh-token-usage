@@ -59,13 +59,23 @@ async function readUsage(nativeCtx: Context): Promise<SidebarSummaryPayload | un
   }
 }
 
-/** Poll `read` every minute while mounted; `emit` receives each result. */
-function poll<T>(read: () => Promise<T>, emit: (value: T) => void): () => void {
+/**
+ * Poll `read` every minute while mounted; `emit` receives each result. The
+ * latest value is cached per feed key and emitted SYNCHRONOUSLY on subscribe,
+ * so a panel opened mid-cycle paints real numbers in its first frame instead
+ * of waiting for the bridge's one-second first-data window.
+ */
+const cache = new Map<string, unknown>()
+function poll<T>(key: string, read: () => Promise<T>, toData: (value: T) => Record<string, unknown>, emit: (value: Record<string, unknown>) => void): () => void {
   let stopped = false
   const tick = async () => {
     const value = await read()
-    if (!stopped) emit(value)
+    if (stopped) return
+    cache.set(key, value)
+    emit(toData(value))
   }
+  const cached = cache.get(key)
+  if (cached !== undefined) emit(toData(cached as T))
   void tick()
   const timer = setInterval(() => void tick(), INTERVAL_MS)
   return () => { stopped = true; clearInterval(timer) }
@@ -85,16 +95,20 @@ export function apply(ctx: Context): void {
         ? (caps as { locale: string }).locale
         : 'zh'
       return poll(
+        'quota',
         () => readOverview(nativeCtx),
-        (payload) => emit({ text: buildNativeStripText(payload, locale) }),
+        (payload) => ({ text: buildNativeStripText(payload, locale) }),
+        (value) => emit(value as { text: string }),
       )
     })
 
     bridge.panel('quota-panel', {
       view: () => buildNativeQuotaView(EMPTY).view,
       data: (_scope, emit) => poll(
+        'quota',
         () => readOverview(nativeCtx),
-        (payload) => emit(buildNativeQuotaView(payload).data),
+        (payload) => buildNativeQuotaView(payload).data,
+        emit,
       ),
       actions: {
         refresh: () => ({ refresh: true }),
@@ -104,8 +118,10 @@ export function apply(ctx: Context): void {
     bridge.panel('usage-panel', {
       view: () => buildNativeUsageView(undefined).view,
       data: (_scope, emit) => poll(
+        'usage',
         () => readUsage(nativeCtx),
-        (summary) => emit(buildNativeUsageView(summary).data),
+        (summary) => buildNativeUsageView(summary).data,
+        emit,
       ),
       actions: {
         refresh: () => ({ refresh: true }),
