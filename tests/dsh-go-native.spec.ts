@@ -88,8 +88,26 @@ describe('dsh-go native quota view', () => {
     expect(built.data['p0.error']).toBe('未配置 API Key')
   })
 
-  it('summarizes the shortest window in the strip', () => {
-    expect(buildNativeStripText(GLM_SNAPSHOT)).toBe('GLM Coding Plan 93%')
+  it('shows only the 5-hour and weekly remaining shares in the strip', () => {
+    expect(buildNativeStripText(GLM_SNAPSHOT)).toBe('5h 93% · 周 92%')
+    expect(buildNativeStripText(GLM_SNAPSHOT, 'en-US')).toBe('5h 93% · wk 92%')
+    // The lowest remaining share wins when two providers report the same tier.
+    const twoProviders: QuotaOverviewPayload = {
+      status: 'ok', fetchedAt: NOW, intervalSec: 60,
+      items: [
+        ...GLM_SNAPSHOT.items,
+        { status: 'ok', provider: 'kimi', providerName: 'Kimi', adapterId: 'kimi', fetchedAt: NOW,
+          windows: [{ tier: 'weekly', usedPercent: 60, remainingPercent: 40 }] },
+      ] as QuotaOverviewPayload['items'],
+    }
+    expect(buildNativeStripText(twoProviders)).toBe('5h 93% · 周 40%')
+    // Balance-only providers fall back to the provider name.
+    const balanceOnly: QuotaOverviewPayload = {
+      status: 'ok', fetchedAt: NOW, intervalSec: 60,
+      items: [{ status: 'ok', provider: 'deepseek-official', providerName: 'DeepSeek', adapterId: 'deepseek', fetchedAt: NOW,
+        windows: [{ tier: 'balance', remainingValue: 58.9, maxValue: 100, unit: 'cny' }] }],
+    }
+    expect(buildNativeStripText(balanceOnly)).toBe('DeepSeek')
     expect(buildNativeStripText({ status: 'disabled', intervalSec: 60 })).toBe('额度 · 暂无数据')
     expect(buildNativeStripText({ status: 'ok', fetchedAt: NOW, intervalSec: 60, items: [] }, 'en-US')).toBe('No quota data')
   })

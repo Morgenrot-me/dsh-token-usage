@@ -226,29 +226,34 @@ export function buildNativeStripText(payload: QuotaOverviewPayload, locale = 'zh
       ? `${en ? 'Quota' : '额度'} · ${errorText(failed)}`
       : en ? 'No quota data' : '额度 · 暂无数据'
   }
-  // Prefer the shortest-window (5-hour) remaining percent, the number users
-  // watch to decide whether a plan is about to throttle.
-  const rank = (t: QuotaWindow['tier']) => t === 'five_hour' ? 0 : t === 'weekly' ? 1 : t === 'monthly' ? 2 : 3
-  type Candidate = { label: string; remaining: number; tier: QuotaWindow['tier'] }
-  const candidates: Candidate[] = []
+  // The strip is 24 characters: show the two windows a coding-plan user
+  // watches — the 5-hour and the weekly remaining share — without the
+  // provider name (the strip icon and the panel carry that). When several
+  // providers report the same tier, the lowest remaining share wins so the
+  // strip never hides a plan that is about to throttle.
+  const remainingOf = (window: QuotaWindow): number | undefined => {
+    const remaining = window.remainingPercent ?? (window.usedPercent === undefined ? undefined : 100 - window.usedPercent)
+    return remaining === undefined || !Number.isFinite(remaining) ? undefined : Math.max(0, Math.min(100, remaining))
+  }
+  let fiveHour: number | undefined
+  let weekly: number | undefined
   for (const item of ok) {
     for (const window of item.windows) {
-      const remaining = window.remainingPercent ?? (window.usedPercent === undefined ? undefined : 100 - window.usedPercent)
-      if (remaining === undefined || !Number.isFinite(remaining)) continue
-      candidates.push({ label: itemName(item), remaining: Math.max(0, Math.min(100, remaining)), tier: window.tier })
-      if (rank(window.tier) === 0) break
+      const remaining = remainingOf(window)
+      if (remaining === undefined) continue
+      if (window.tier === 'five_hour') fiveHour = fiveHour === undefined ? remaining : Math.min(fiveHour, remaining)
+      else if (window.tier === 'weekly') weekly = weekly === undefined ? remaining : Math.min(weekly, remaining)
     }
   }
-  if (candidates.length === 0) return en ? 'Quota ready' : '额度 · 已连接'
-  const pick = candidates.sort((a, b) => rank(a.tier) - rank(b.tier))[0]!
-  const pct = Math.round(pick.remaining)
-  const suffix = ` ${pct}%`
-  const label = pick.label.length + suffix.length <= 24
-    ? pick.label
-    : `${pick.label.slice(0, Math.max(1, 24 - suffix.length - 1))}…`
-  const text = `${label}${suffix}`
-  if (text.length <= 24) return text
-  return `${en ? 'Quota' : '额度'} ${pct}%`
+  const parts: string[] = []
+  if (fiveHour !== undefined) parts.push(`${en ? '5h' : '5h'} ${Math.round(fiveHour)}%`)
+  if (weekly !== undefined) parts.push(`${en ? 'wk' : '周'} ${Math.round(weekly)}%`)
+  if (parts.length === 0) {
+    // No timed windows (balances only): fall back to the provider's name.
+    const first = ok[0]!
+    return itemName(first).slice(0, 24)
+  }
+  return parts.join(' · ')
 }
 
 // ---------------------------------------------------------------------------
