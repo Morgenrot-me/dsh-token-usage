@@ -173,7 +173,7 @@ export interface ContextHealthProvider {
  */
 export interface QuotaSnapshotProvider {
   /** Read aggregated quota overview across configured providers (optionally scoped to one route). */
-  getOverview(options?: { provider?: string }): Promise<QuotaOverviewPayload>
+  getOverview(options?: { provider?: string; forceRefresh?: boolean }): Promise<QuotaOverviewPayload>
 }
 
 /** Legacy main-entry context-health configuration bridged for seamless upgrades. */
@@ -218,6 +218,11 @@ export interface TokenUsageCoreService {
    * the registered provider.
    */
   registerQuotaProvider(provider: QuotaSnapshotProvider): () => void
+  /**
+   * Read the aggregated quota overview from the registered quota provider.
+   * Returns a disabled payload when no quota component is mounted.
+   */
+  getQuotaOverview(options?: { forceRefresh?: boolean }): Promise<QuotaOverviewPayload>
   /**
    * Subscribe to main-plugin cache invalidations (directory relocation, preset
    * switches, HMR reloads, or legacy config updates). Returns a disposer.

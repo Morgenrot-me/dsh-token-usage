@@ -704,7 +704,7 @@ export function apply(ctx: Context, config: QuotaPluginConfig = {}): void {
       const disposeInvalidated = coreCtx.tokenUsageCore.onInvalidated(syncDataDir)
       const disposeQuotaProvider = coreCtx.tokenUsageCore.registerQuotaProvider({
         getOverview: options => quotaService.snapshotAll({
-          forceRefresh: false,
+          forceRefresh: options?.forceRefresh === true,
           ...(options?.provider !== undefined ? { provider: options.provider } : {}),
         }),
       })

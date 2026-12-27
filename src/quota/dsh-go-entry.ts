@@ -5,12 +5,14 @@
  * hosts without the dsh-go bridge never load this code, and so the dsh-go
  * plugin checker can load this entry in isolation. All quota computation is
  * delegated to the running `token-usage-quota` entry through the host's
- * `/token-usage/quotas` HTTP route; no credentials or keys are read here.
+ * in-process `tokenUsageCore` service; no HTTP route, credentials or keys are
+ * read here.
  *
  * @module token-usage/quota/dsh-go-entry
  */
 
 import type { Context } from '@deepseek-ai/cordis'
+import type {} from '../context-health/contract.ts'
 import type { QuotaOverviewPayload } from '../wire.ts'
 import { buildNativeQuotaView, buildNativeStripText, type DshGoBridge } from './dsh-go.ts'
 
@@ -20,17 +22,18 @@ declare module '@deepseek-ai/cordis' {
   }
 }
 
-const QUOTAS_PATH = '/token-usage/quotas'
 const INTERVAL_MS = 60_000
 const EMPTY: QuotaOverviewPayload = { status: 'ok', fetchedAt: 0, intervalSec: 60, items: [] }
 
-async function readOverview(forceRefresh = false): Promise<QuotaOverviewPayload> {
-  const url = new URL(QUOTAS_PATH, 'http://127.0.0.1:3080')
-  if (forceRefresh) url.searchParams.set('refresh', '1')
+type CoreReader = {
+  getQuotaOverview?: (options?: { forceRefresh?: boolean }) => Promise<QuotaOverviewPayload>
+}
+
+async function readOverview(nativeCtx: Context, forceRefresh = false): Promise<QuotaOverviewPayload> {
+  const core = (typeof nativeCtx.get === 'function' ? nativeCtx.get('tokenUsageCore') : undefined) as CoreReader | undefined
+  if (typeof core?.getQuotaOverview !== 'function') return EMPTY
   try {
-    const response = await fetch(url, { signal: AbortSignal.timeout(10_000) })
-    if (!response.ok) return EMPTY
-    const payload = await response.json() as QuotaOverviewPayload
+    const payload = await core.getQuotaOverview({ forceRefresh })
     return payload?.status === 'ok' || payload?.status === 'disabled' ? payload : EMPTY
   } catch {
     return EMPTY
@@ -44,7 +47,7 @@ export function apply(ctx: Context): void {
     const bridge = nativeCtx.dshGo
 
     const fetchText = async (locale: string): Promise<string> => {
-      const payload = await readOverview()
+      const payload = await readOverview(nativeCtx)
       return buildNativeStripText(payload, locale)
     }
 
@@ -68,7 +71,7 @@ export function apply(ctx: Context): void {
       data: (_scope, emit) => {
         let stopped = false
         const tick = async (forceRefresh = false) => {
-          const payload = await readOverview(forceRefresh)
+          const payload = await readOverview(nativeCtx, forceRefresh)
           if (stopped) return
           emit(buildNativeQuotaView(payload).data)
         }

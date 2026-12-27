@@ -99,7 +99,7 @@ import {
   normalizeProviderCostMultipliers, providerCostMultiplierMap, providerCostMultipliersEqual,
   validateProviderCostMultipliers,
   resolveRequestPoolLimit,
-  type AlertsConfig, type BudgetConfig, type ContextHealthConfig, type ContextHealthRollupSummary, type CostState, type DirectoryGuardView, type DisplayCurrency, type FullSyncView, type PeakRuleOverride, type UpdateChannelPreference,
+  type AlertsConfig, type BudgetConfig, type ContextHealthConfig, type ContextHealthRollupSummary, type CostState, type DirectoryGuardView, type DisplayCurrency, type FullSyncView, type PeakRuleOverride, type QuotaOverviewPayload, type UpdateChannelPreference,
 } from './wire.ts'
 
 /**
@@ -656,6 +656,10 @@ class TokenUsageCoreHostService extends Service implements TokenUsageCoreService
 
   registerQuotaProvider(provider: QuotaSnapshotProvider): () => void {
     return this.impl.registerQuotaProvider(provider)
+  }
+
+  getQuotaOverview(options?: { forceRefresh?: boolean }): Promise<QuotaOverviewPayload> {
+    return this.impl.getQuotaOverview(options)
   }
 
   onInvalidated(listener: () => void): () => void {
@@ -1357,6 +1361,9 @@ export function apply(ctx: Context, config: Config = {}) {
         }
       }
     },
+    getQuotaOverview: options => quotaProvider !== undefined
+      ? quotaProvider.getOverview(options)
+      : Promise.resolve({ status: 'disabled', intervalSec: 60 }),
     onInvalidated: (listener: () => void) => {
       invalidationListeners.add(listener)
       return () => { invalidationListeners.delete(listener) }
