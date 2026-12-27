@@ -27,8 +27,8 @@
   "types": "lib/index.d.ts",
   "exports": {
     ".": {
-      "types": "./lib/quota/dsh-go-entry.d.ts",
-      "default": "./lib/quota/dsh-go-entry.js"
+      "types": "./lib/index.d.ts",
+      "default": "./lib/index.js"
     },
     "./quota": {
       "types": "./lib/quota/plugin.d.ts",

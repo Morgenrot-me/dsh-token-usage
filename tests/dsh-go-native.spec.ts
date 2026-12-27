@@ -2,6 +2,7 @@
  * dsh-go native surface tests: strip copy, panel view/data bindings and
  * the standalone native entry's strip/panel registration.
  */
+import { readFileSync } from 'node:fs'
 import { describe, expect, it, vi } from 'vitest'
 import { buildNativeQuotaView, buildNativeStripText, type DshGoBridge } from '../src/quota/dsh-go.ts'
 import { apply, name } from '../src/quota/dsh-go-entry.ts'
@@ -122,5 +123,21 @@ describe('dsh-go native entry', () => {
     const panel = panels.get('quota-panel') as { view: () => { type: string }; actions: Record<string, unknown> }
     expect(panel.view().type).toBe('stack')
     expect(panel.actions.refresh).toBeTypeOf('function')
+  })
+})
+
+describe('package entry points', () => {
+  it('keeps the package root on the main entry while exposing dsh-go separately', () => {
+    const pkg = JSON.parse(
+      readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
+    ) as { exports: Record<string, { types: string; default: string }> }
+    expect(pkg.exports['.']).toEqual({
+      types: './lib/index.d.ts',
+      default: './lib/index.js',
+    })
+    expect(pkg.exports['./dsh-go']).toEqual({
+      types: './lib/quota/dsh-go-entry.d.ts',
+      default: './lib/quota/dsh-go-entry.js',
+    })
   })
 })

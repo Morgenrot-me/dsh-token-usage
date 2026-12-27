@@ -8,7 +8,7 @@ Status: implemented
 
 ## Decision
 
-新增独立 entry `@laoyuehanni/dsh-token-usage/dsh-go`（`src/quota/dsh-go-entry.ts`），在 `cordis.patch.yml` 里注册，并把包根导出 `.` 指向它的编译产物；原有三条 entry 通过 `package.json` 的 `exports` 子路径继续可用。清单 `dshGo` 声明一条 `composer.strip` 与一个 `panels`，原生视图由 `src/quota/dsh-go.ts` 的 `buildNativeQuotaView` / `buildNativeStripText` 生成。数据不复制凭据链或适配器逻辑：原生 entry 在 `ctx.inject(['dshGo'], ...)` 内只读调用宿主已有的 `GET /token-usage/quotas` 聚合接口，60 秒轮询一次，面板刷新按钮带 `?refresh=1` 绕过配额缓存；密钥仍只由 `token-usage-quota` entry 读取。
+新增独立 entry `@laoyuehanni/dsh-token-usage/dsh-go`（`src/quota/dsh-go-entry.ts`），在 `cordis.patch.yml` 里注册，并通过 `./dsh-go` 子路径暴露；包根导出 `.` 仍指向主入口 `lib/index.js`，确保 `token-usage` 主 entry 注册 `tokenUsageCore`，让 `token-usage-context-health` 等子组件能正常注入。清单 `dshGo` 声明一条 `composer.strip` 与一个 `panels`，原生视图由 `src/quota/dsh-go.ts` 的 `buildNativeQuotaView` / `buildNativeStripText` 生成。数据不复制凭据链或适配器逻辑：原生 entry 在 `ctx.inject(['dshGo'], ...)` 内只读调用宿主已有的 `GET /token-usage/quotas` 聚合接口，60 秒轮询一次，面板刷新按钮带 `?refresh=1` 绕过配额缓存；密钥仍只由 `token-usage-quota` entry 读取。
 
 ## Alternatives considered
 
